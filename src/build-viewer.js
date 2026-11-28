@@ -65,6 +65,7 @@ ${SCENE_CSS}
 </div>
 <script type="application/json" id="board-data">${json(data)}</script>
 <script>
+${read('fit.js')}
 ${read('viewer.js')}
 </script>
 </body></html>`;

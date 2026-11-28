@@ -25,7 +25,7 @@ async function get(url, tries = 3) {
   let err;
   for (let i = 0; i < tries; i++) {
     try {
-      const r = await fetch(url);
+      const r = await fetch(url, { signal: AbortSignal.timeout(30000) });
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       return Buffer.from(await r.arrayBuffer());
     } catch (e) { err = e; }
@@ -45,7 +45,7 @@ export async function downloadImages(names, outDir, { keepBuffers = false, log =
     try {
       const buf = await get(`${STORAGE}/${encodeURIComponent(name)}`);
       const { ext, mime } = sniffImage(buf);
-      const base = name.replace(/\.[^.]+$/, '');
+      const base = path.basename(String(name)).replace(/\.[^.]+$/, '').replace(/[^A-Za-z0-9._-]/g, '_').replace(/^\.+/, '_') || 'img';
       const file = `${base}.${ext}`;
       await fs.writeFile(path.join(dir, file), buf);
       map.set(name, { file: `assets/${file}`, mime, buf: keepBuffers ? buf : undefined });

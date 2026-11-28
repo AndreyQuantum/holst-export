@@ -1,21 +1,41 @@
 import fs from 'node:fs/promises';
+import fsSync from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { launchBrowser } from './browser.js';
 import { renderObjects, frameSubset, fontFaceCss, SCENE_CSS, esc } from './render-html.js';
 import { slugify } from './util.js';
 
+const FIT_JS = fsSync.readFileSync(new URL('./viewer/fit.js', import.meta.url), 'utf8');
+
 /** Максимальная сторона страницы в CSS-пикселях (Chromium: 200 дюймов = 19200 px; берём с запасом). */
 export const MAX_SIDE = 18000;
 const BAND = 220; // шапка с названием фрейма над каждой страницей
+
+/** Оценка высоты объекта: у simple-text высоты нет, считаем строки по абзацам, переносам и ширине (~0.55 em на символ), минимум 2 строки. Лишний запас безвреден: страница обрезает всё лишнее. */
+export function estHeight(model, o) {
+  if (o.height) return o.height;
+  if (o.type !== 'simple-text') return 0;
+  const sc = o.textScale || 1;
+  const blocks = model.docs?.[o.documentId] || [];
+  const fs = sc * 14;
+  const w = (o.width || 0) * sc;
+  let lines = 0;
+  for (const b of blocks) {
+    const hard = 1 + b.runs.filter((r) => r.br).length;
+    const chars = b.runs.reduce((a, r) => a + (r.text ? r.text.length : 0), 0);
+    const wrapped = o.fixedWidth && w ? Math.ceil((chars * 0.55 * fs) / w) : 1;
+    lines += Math.max(hard, wrapped);
+  }
+  return fs * 1.47 * Math.max(2, lines);
+}
 
 function leafIntervals(model, objs, frame, limit) {
   const out = [];
   for (const o of objs) {
     if (o === frame || o.type === 'frame' || o.type === 'arrow') continue;
-    const sc = o.textScale || 1;
     const y0 = o.position.y - frame.position.y;
-    const h = o.type === 'simple-text' ? (o.height || sc * 14 * 1.5 * 2) : (o.height || 0);
+    const h = estHeight(model, o);
     if (h > limit) continue; // фоновые панели не мешают выбору разреза
     out.push([y0, y0 + h]);
   }
@@ -63,11 +83,10 @@ export function planFrame(model, frame, subset) {
   return { scale: s, ranges };
 }
 
-function intersects(o, y0, y1, frame) {
+function intersects(model, o, y0, y1, frame) {
   if (o.type === 'arrow') return true;
   const top = o.position.y - frame.position.y;
-  const sc = o.textScale || 1;
-  const hh = o.height || (o.type === 'simple-text' ? sc * 14 * 1.5 * 3 : 0);
+  const hh = estHeight(model, o);
   return top < y1 && top + hh > y0;
 }
 
@@ -84,7 +103,7 @@ export function buildPagesHtml(model, frames, { imageUrl, fontUrl }) {
       const s = plan.scale;
       const pw = Math.ceil(frame.width * s), ph = Math.ceil((y1 - y0) * s + BAND);
       pageCss.push(`@page p${pn}{size:${pw}px ${ph}px;margin:0}`);
-      const objs = subset.filter((o) => intersects(o, y0, y1, frame));
+      const objs = subset.filter((o) => intersects(model, o, y0, y1, frame));
       const { html, labels } = renderObjects(model, objs, { ox: frame.position.x, oy: frame.position.y + y0, imageUrl });
       const lab = labels.replace(new RegExp(`<div class="flabel" data-id="${frame.id}"[^>]*>.*?</div>`), '');
       const title = (frame.labelText || 'Без названия') + (plan.ranges.length > 1 ? ` (${i + 1}/${plan.ranges.length})` : '');
@@ -103,7 +122,7 @@ html,body{margin:0;padding:0;background:#fff}
 .clip{position:absolute;left:0;right:0;overflow:hidden}
 .lbls{--lbl:90px}
 ${pageCss.join('\n')}
-</style></head><body>${body}</body></html>`;
+</style></head><body>${body}<script>${FIT_JS}</script></body></html>`;
   return { html, pages };
 }
 
@@ -114,6 +133,7 @@ async function renderToPdf(browser, htmlPath, pdfPath) {
     await page.evaluate(() => document.querySelectorAll('img[loading=lazy]').forEach((i) => i.setAttribute('loading', 'eager')));
     await page.evaluate(async () => {
       await document.fonts.ready;
+      holstFitShapes(document);
       await Promise.all([...document.images].map((i) => (i.complete ? 0 : new Promise((r) => { i.onload = i.onerror = r; }))));
       await Promise.all([...document.images].map((i) => (i.decode ? i.decode().catch(() => {}) : 0)));
     });

@@ -61,6 +61,8 @@
   var moved = 0, lastPinch = 0;
   main.addEventListener('pointerdown', function (e) {
     if (e.target.closest('#ctl')) return;
+    // мышью по тексту выделяем (для копирования); двигать доску можно за пустое место или с Shift
+    if (e.pointerType === 'mouse' && !e.shiftKey && e.target.closest && e.target.closest('.txt')) return;
     pointers[e.pointerId] = { x: e.clientX, y: e.clientY };
     moved = 0;
     if (anim) { cancelAnimationFrame(anim); anim = null; }
@@ -136,12 +138,17 @@
     if (!g.links.length) return;
     linksPane.appendChild(el('div', 'grp', g.title));
     g.links.forEach(function (l) {
+      if (!/^(https?:|mailto:)/i.test(l.url)) return;
       total++;
       var row = el('div', 'lnk');
       var a = el('a', null, l.text || l.url);
       a.href = l.url; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.title = l.url;
       var go = el('button', null, 'на доске');
-      go.onclick = function () { goFrame(g.id); document.body.classList.remove('open'); };
+      go.onclick = function () {
+        var host = l.objectId && world.querySelector('[data-id="' + l.objectId + '"]');
+        if (host) jumpTo(host); else goFrame(g.id);
+        document.body.classList.remove('open');
+      };
       row.appendChild(a); row.appendChild(go);
       linksPane.appendChild(row);
     });
@@ -234,6 +241,7 @@
   });
 
   // --- старт
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { holstFitShapes(world); });
   var m = /^#(.+)$/.exec(location.hash);
   var startFrame = m && frameById(m[1]);
   main.style.visibility = 'visible';

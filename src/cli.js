@@ -22,25 +22,53 @@ const HELP = `holst-export - выгрузка публичной доски Hols
   --title         название доски (для --from-bin; иначе берётся название корневого фрейма)
 `;
 
+export class UsageError extends Error {}
+
 export function parseArgs(argv) {
   const o = { out: 'out', singleFile: false, pdf: true };
   const rest = [];
+  const value = (flag, i) => {
+    const v = argv[i + 1];
+    if (v === undefined || (v.startsWith('-') && v.length > 1)) throw new UsageError(`Для ${flag} нужно значение`);
+    return v;
+  };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a === '-o' || a === '--out') o.out = argv[++i];
+    if (a === '-o' || a === '--out') { o.out = value(a, i); i++; }
     else if (a === '--single-file') o.singleFile = true;
     else if (a === '--no-pdf') o.pdf = false;
-    else if (a === '--from-bin') o.fromBin = argv[++i];
-    else if (a === '--title') o.title = argv[++i];
+    else if (a === '--from-bin') { o.fromBin = value(a, i); i++; }
+    else if (a === '--title') { o.title = value(a, i); i++; }
     else if (a === '-h' || a === '--help') o.help = true;
+    else if (a.startsWith('-') && a.length > 1) throw new UsageError(`Неизвестная опция: ${a}`);
     else rest.push(a);
   }
+  if (rest.length > 1) throw new UsageError(`Лишний аргумент: ${rest[1]}`);
   o.url = rest[0];
   return o;
 }
 
+const MARKER = '.holst-export';
+const OWN_ENTRIES = ['index.html', 'links.md', 'board.pdf', 'assets', 'pdf'];
+
+/** Очищает только то, что создал сам инструмент; чужую непустую папку не трогает. */
+export async function prepareOutDir(outDir) {
+  let entries = [];
+  try { entries = await fs.readdir(outDir); } catch { /* папки нет */ }
+  if (entries.length && !entries.includes(MARKER)) {
+    throw new Error(`Папка ${outDir} не пуста и не создана holst-export (нет файла ${MARKER}). Укажите другую папку через -o.`);
+  }
+  for (const e of OWN_ENTRIES) await fs.rm(path.join(outDir, e), { recursive: true, force: true });
+  await fs.mkdir(outDir, { recursive: true });
+  await fs.writeFile(path.join(outDir, MARKER), 'Папка создана holst-export; её содержимое можно перезаписывать.\n');
+}
+
 export async function main(argv) {
-  const opts = parseArgs(argv);
+  let opts;
+  try { opts = parseArgs(argv); } catch (e) {
+    if (e instanceof UsageError) { console.error(`Ошибка: ${e.message}\n`); console.error(HELP); return 1; }
+    throw e;
+  }
   if (opts.help || (!opts.url && !opts.fromBin)) { console.log(HELP); return opts.help ? 0 : 1; }
   const log = (m) => console.log(m);
   let bytes, title = opts.title, uuid = '';
@@ -58,8 +86,8 @@ export async function main(argv) {
   }
   const slug = slugify(title) || uuid.slice(0, 8) || 'board';
   const outDir = path.resolve(opts.out, slug);
-  await fs.rm(outDir, { recursive: true, force: true });
-  await fs.mkdir(outDir, { recursive: true });
+  await prepareOutDir(outDir);
+  for (const d of model.duplicateFrames) log(`Пропущен дубль фрейма "${d.labelText}" (${d.id.slice(0, 8)}): совпадает с другим фреймом в том же месте`);
   log(`Доска "${title}": ${model.objects.length} объектов, ${model.topFrames.length} фреймов верхнего уровня`);
 
   log('Скачиваю картинки и шрифты...');

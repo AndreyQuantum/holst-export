@@ -37,3 +37,6 @@ mark.cur{outline:calc(3px * var(--iz,1)) solid #e5484d;background:#ffb020}
   body.open #side{transform:none}
   #toggle{display:block}
 }
+
+#main .txt{cursor:text}
+#main .txt a{cursor:pointer}

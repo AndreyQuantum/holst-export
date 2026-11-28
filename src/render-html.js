@@ -1,17 +1,20 @@
 import { descendants } from './parse.js';
+import { safeUrl } from './util.js';
 
 /** Калибровка текста (см. README): размер шрифта simple-text = BASE_FONT * textScale. */
 export const BASE_FONT = 14;
 export const TEXT_LINE_HEIGHT = 1.47;
-export const SHAPE_LINE_HEIGHT = 1.3;
+export const SHAPE_LINE_HEIGHT = 1.5;
+
+/** Число из данных доски: нечисловое и бесконечное заменяется на def. */
+export const num = (v, def = 0) => (typeof v === 'number' && Number.isFinite(v) ? v : def);
+const ALIGN = new Set(['left', 'center', 'right']);
+const alignOf = (v, def) => (ALIGN.has(v) ? v : def);
 
 export const esc = (s) =>
   String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
-export function safeUrl(u) {
-  const s = String(u || '').trim();
-  return /^(https?:|mailto:|tel:)/i.test(s) ? s : null;
-}
+export { safeUrl };
 
 /** {color:int|null, opacity} | int -> css color | null */
 export function css(c) {
@@ -22,7 +25,8 @@ export function css(c) {
     color = c.color;
     op = c.opacity ?? 1;
   }
-  if (color == null) return null;
+  if (typeof color !== 'number' || !Number.isFinite(color)) return null;
+  if (typeof op !== 'number' || !Number.isFinite(op)) op = 1;
   const r = (color >> 16) & 255, g = (color >> 8) & 255, b = color & 255;
   return op >= 1 ? `rgb(${r},${g},${b})` : `rgba(${r},${g},${b},${+op.toFixed(3)})`;
 }
@@ -76,14 +80,14 @@ function runsHtml(runs) {
 }
 
 function box(o) {
-  return { x: o.position?.x ?? 0, y: o.position?.y ?? 0, w: o.width ?? 0, h: o.height ?? 0 };
+  return { x: num(o.position?.x), y: num(o.position?.y), w: num(o.width), h: num(o.height) };
 }
 
 function placement(o, ox, oy, z) {
   const { x, y, w, h } = box(o);
   let s = `left:${n(x - ox)}px;top:${n(y - oy)}px;width:${n(w)}px;`;
   if (h) s += `height:${n(h)}px;`;
-  if (o.rotation) s += `transform:rotate(${o.rotation}rad);transform-origin:center;`;
+  if (num(o.rotation)) s += `transform:rotate(${num(o.rotation)}rad);transform-origin:center;`;
   return s + `z-index:${z};`;
 }
 
@@ -95,14 +99,26 @@ function objectBBox(o) {
   return box(o);
 }
 
-function anchor(end, model) {
+function endBox(end, model) {
   const t = end?.objectId ? model.byId.get(end.objectId) : null;
-  if (t) {
-    const b = objectBBox(t);
-    const rp = end.relativePoint || { x: 0.5, y: 0.5 };
-    return { x: b.x + rp.x * b.w + (end.point?.x || 0), y: b.y + rp.y * b.h + (end.point?.y || 0), dir: dirOf(rp) };
+  return t ? objectBBox(t) : null;
+}
+function anchor(end, other, model) {
+  const b = endBox(end, model);
+  if (b) {
+    let rp = end.relativePoint;
+    if (!rp || rp.x == null || rp.y == null) {
+      // Без relativePoint Holst крепит линию к середине стороны, обращённой к другому концу.
+      const ob = endBox(other, model);
+      const ox = ob ? ob.x + ob.w / 2 : num(other?.point?.x);
+      const oy = ob ? ob.y + ob.h / 2 : num(other?.point?.y);
+      const dx = ox - (b.x + b.w / 2), dy = oy - (b.y + b.h / 2);
+      rp = Math.abs(dx) >= Math.abs(dy) ? { x: dx >= 0 ? 1 : 0, y: 0.5 } : { x: 0.5, y: dy >= 0 ? 1 : 0 };
+      return { x: b.x + rp.x * b.w, y: b.y + rp.y * b.h, dir: dirOf(rp) };
+    }
+    return { x: b.x + num(rp.x) * b.w + num(end.point?.x), y: b.y + num(rp.y) * b.h + num(end.point?.y), dir: dirOf(rp) };
   }
-  return { x: end?.point?.x || 0, y: end?.point?.y || 0, dir: null };
+  return { x: num(end?.point?.x), y: num(end?.point?.y), dir: null };
 }
 function dirOf(rp) {
   if (rp.x >= 0.99) return { x: 1, y: 0 };
@@ -114,10 +130,10 @@ function dirOf(rp) {
 const norm = (x, y) => { const l = Math.hypot(x, y) || 1; return { x: x / l, y: y / l }; };
 
 function arrowSvg(o, model, ox, oy, z, dataAttrs) {
-  const a = anchor(o.start, model), b = anchor(o.end, model);
-  const mids = (o.midwayControls || []).filter((p) => p && p.x != null);
+  const a = anchor(o.start, o.end, model), b = anchor(o.end, o.start, model);
+  const mids = (o.midwayControls || []).filter((p) => p && Number.isFinite(p.x) && Number.isFinite(p.y));
   const sc = css(o.strokeColor) || '#333';
-  const sw = o.strokeWidth || 3;
+  const sw = num(o.strokeWidth, 3) || 3;
   const P = (p) => `${n(p.x - ox)} ${n(p.y - oy)}`;
   const pts = [a, ...mids, b];
   let d;
@@ -127,15 +143,16 @@ function arrowSvg(o, model, ox, oy, z, dataAttrs) {
     const prev = pts[pts.length - 2];
     endDir = norm(b.x - prev.x, b.y - prev.y);
   } else {
-    const dist = Math.hypot(b.x - a.x, b.y - a.y);
-    const k = Math.max(40, dist * 0.35);
+    const seg = (p, q) => Math.hypot(q.x - p.x, q.y - p.y);
+    const kA = Math.max(10, seg(pts[0], pts[1]) * 0.4);
+    const kB = Math.max(10, seg(pts[pts.length - 2], pts[pts.length - 1]) * 0.4);
     const da = a.dir || norm(pts[1].x - a.x, pts[1].y - a.y);
     const db = b.dir || norm(pts[pts.length - 2].x - b.x, pts[pts.length - 2].y - b.y);
     d = `M${P(a)}`;
     for (let i = 0; i < pts.length - 1; i++) {
       const p0 = pts[i], p1 = pts[i + 1];
-      const t0 = i === 0 ? { x: da.x * k, y: da.y * k } : { x: (p1.x - pts[i - 1].x) / 6, y: (p1.y - pts[i - 1].y) / 6 };
-      const t1 = i === pts.length - 2 ? { x: db.x * k, y: db.y * k } : { x: -(pts[i + 2].x - p0.x) / 6, y: -(pts[i + 2].y - p0.y) / 6 };
+      const t0 = i === 0 ? { x: da.x * kA, y: da.y * kA } : { x: (p1.x - pts[i - 1].x) / 6, y: (p1.y - pts[i - 1].y) / 6 };
+      const t1 = i === pts.length - 2 ? { x: db.x * kB, y: db.y * kB } : { x: -(pts[i + 2].x - p0.x) / 6, y: -(pts[i + 2].y - p0.y) / 6 };
       d += ` C${P({ x: p0.x + t0.x, y: p0.y + t0.y })} ${P({ x: p1.x + t1.x, y: p1.y + t1.y })} ${P(p1)}`;
     }
     endDir = norm(-db.x, -db.y);
@@ -147,12 +164,12 @@ function arrowSvg(o, model, ox, oy, z, dataAttrs) {
   return `<svg class="arrow" ${dataAttrs} style="z-index:${z}" width="1" height="1" overflow="visible"><path d="${d}" fill="none" stroke="${sc}" stroke-width="${sw}" stroke-linecap="round"${dash}/>${head}</svg>`;
 }
 function arrowHead(p, dir, sw, color, ox, oy) {
-  const L = Math.max(sw * 4, 16), W = L * 0.7;
+  const L = Math.max(sw * 6, 24), W = L * 0.6;
   const bx = p.x - dir.x * L, by = p.y - dir.y * L;
   const nx = -dir.y, ny = dir.x;
-  const pts = [[p.x, p.y], [bx + (nx * W) / 2, by + (ny * W) / 2], [bx - (nx * W) / 2, by - (ny * W) / 2]]
+  const pts = [[bx + nx * W, by + ny * W], [p.x, p.y], [bx - nx * W, by - ny * W]]
     .map(([x, y]) => `${n(x - ox)},${n(y - oy)}`).join(' ');
-  return `<polygon points="${pts}" fill="${color}"/>`;
+  return `<polyline points="${pts}" fill="none" stroke="${color}" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round"/>`;
 }
 
 /**
@@ -180,36 +197,36 @@ export function renderObjects(model, objects, { ox, oy, imageUrl }) {
         const bg = css(o.fillColor);
         html += `<div class="o frame" ${data} style="${placement(o, ox, oy, z)}${bg ? `background:${bg};` : ''}"></div>`;
         if (o.labelText) {
-          labels += `<div class="flabel" data-id="${esc(o.id)}" style="left:${n(o.position.x - ox)}px;top:${n(o.position.y - oy)}px;max-width:${n(o.width)}px">${esc(o.labelText)}</div>`;
+          labels += `<div class="flabel" data-id="${esc(o.id)}" style="left:${n(num(o.position?.x) - ox)}px;top:${n(num(o.position?.y) - oy)}px;max-width:${n(num(o.width))}px">${esc(o.labelText)}</div>`;
         }
         break;
       }
       case 'shape': {
         const fill = css(o.fillColor);
         const sc = css(o.strokeColor);
-        const sw = o.strokeWidth ?? 0;
-        const fs = o.fontSize || 24;
-        const rad = o.shapeType === 'roundedRectangle' ? `border-radius:${n(Math.min(o.width, o.height) * 0.1)}px;` : '';
+        const sw = num(o.strokeWidth);
+        const fs = num(o.fontSize, 24) || 24;
+        const rad = o.shapeType === 'roundedRectangle' ? `border-radius:${n(Math.min(num(o.width), num(o.height)) * 0.1)}px;` : '';
         const justify = o.verticalAlign === 'top' ? 'flex-start' : o.verticalAlign === 'bottom' ? 'flex-end' : 'center';
-        const st = `${placement(o, ox, oy, z)}${fill ? `background:${fill};` : ''}${sc && sw ? `border:${sw}px solid ${sc};` : ''}${rad}font:${fs}px/${SHAPE_LINE_HEIGHT} ${fam(o.fontFamily)};color:${css(o.textColor) || '#1a1a1a'};text-align:${o.horizontalAlign || 'center'};justify-content:${justify};padding:${n(fs * 0.5)}px;`;
+        const st = `${placement(o, ox, oy, z)}${fill ? `background:${fill};` : ''}${sc && sw ? `border:${sw}px solid ${sc};` : ''}${rad}font:${fs}px/${SHAPE_LINE_HEIGHT} ${fam(o.fontFamily)};color:${css(o.textColor) || '#1a1a1a'};text-align:${alignOf(o.horizontalAlign, 'center')};justify-content:${justify};padding:${n(Math.min(20, fs * 0.12))}px;`;
         html += `<div class="o shape" ${data} style="${st}"><div class="txt">${richHtml(model.docs[o.documentId])}</div></div>`;
         break;
       }
       case 'simple-text': {
-        const sc = o.textScale || 1;
+        const sc = num(o.textScale, 1) || 1;
         const fs = BASE_FONT * sc;
-        const w = (o.width || 0) * sc;
+        const w = num(o.width) * sc;
         const bg = css(o.textBackgroundColor);
-        const { x, y } = o.position;
-        const st = `left:${n(x - ox)}px;top:${n(y - oy)}px;${o.fixedWidth ? `width:${n(w)}px;` : 'white-space:nowrap;'}z-index:${z};font:${n(fs)}px/${TEXT_LINE_HEIGHT} ${fam(o.fontFamily)};color:${css(o.textColor) || '#1a1a1a'};text-align:${o.horizontalAlign || 'left'};${bg ? `background:${bg};` : ''}${o.rotation ? `transform:rotate(${o.rotation}rad);transform-origin:top left;` : ''}`;
+        const x = num(o.position?.x), y = num(o.position?.y);
+        const st = `left:${n(x - ox)}px;top:${n(y - oy)}px;${o.fixedWidth ? `width:${n(w)}px;` : 'white-space:nowrap;'}z-index:${z};font:${n(fs)}px/${TEXT_LINE_HEIGHT} ${fam(o.fontFamily)};color:${css(o.textColor) || '#1a1a1a'};text-align:${alignOf(o.horizontalAlign, 'left')};${bg ? `background:${bg};` : ''}${num(o.rotation) ? `transform:rotate(${num(o.rotation)}rad);transform-origin:top left;` : ''}`;
         html += `<div class="o text txt" ${data} style="${st}">${richHtml(model.docs[o.documentId])}</div>`;
         break;
       }
       case 'image': {
         const src = imageUrl ? imageUrl(o.name) : '';
         const sc = css(o.strokeColor);
-        const br = o.borderRadius ? `border-radius:${n(o.borderRadius)}px;` : '';
-        const border = sc && o.strokeWidth && (o.strokeColor?.opacity ?? 1) > 0 ? `border:${o.strokeWidth}px solid ${sc};` : '';
+        const br = num(o.borderRadius) ? `border-radius:${n(num(o.borderRadius))}px;` : '';
+        const border = sc && num(o.strokeWidth) && (o.strokeColor?.opacity ?? 1) > 0 ? `border:${num(o.strokeWidth)}px solid ${sc};` : '';
         html += `<img class="o image" ${data} alt="" loading="lazy" decoding="async" src="${esc(src)}" style="${placement(o, ox, oy, z)}${br}${border}">`;
         break;
       }

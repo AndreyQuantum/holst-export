@@ -11,3 +11,9 @@ export function slugify(s) {
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '');
 }
+
+/** Допустимые схемы ссылок: http, https, mailto. Остальное (javascript:, data:, tel: ...) отбрасывается. */
+export function safeUrl(u) {
+  const s = String(u || '').trim();
+  return /^(https?:|mailto:)/i.test(s) ? s : null;
+}

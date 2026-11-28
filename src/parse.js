@@ -1,4 +1,5 @@
 import * as Y from 'yjs';
+import { safeUrl } from './util.js';
 
 const BLOCK_TYPES = new Set(['paragraph', 'ul-list-item', 'ol-list-item']);
 
@@ -86,8 +87,19 @@ export function autolink(blocks) {
   return blocks;
 }
 
+/** Небезопасные ссылки (javascript: и т.п.) превращаются в обычный текст. */
+function sanitizeLinks(blocks) {
+  for (const b of blocks) {
+    for (const r of b.runs) {
+      if (r.link && !safeUrl(r.link)) delete r.link;
+      else if (r.link) r.link = safeUrl(r.link);
+    }
+  }
+  return blocks;
+}
+
 export function buildModel({ title, objects, docs }) {
-  for (const k of Object.keys(docs)) autolink(docs[k]);
+  for (const k of Object.keys(docs)) autolink(sanitizeLinks(docs[k]));
   const byId = new Map();
   for (const o of objects) byId.set(o.id, o);
   const children = new Map();
@@ -106,9 +118,25 @@ export function buildModel({ title, objects, docs }) {
   } else {
     top = roots;
   }
-  top = [...top].sort((a, b) => (a.position.y > b.position.y + 5000 ? 1 : 0) || a.position.x - b.position.x);
-  top.sort((a, b) => a.position.x - b.position.x || a.position.y - b.position.y);
-  return { title, objects, byId, children, docs, topFrames: top, topFrameIds: new Set(top.map((f) => f.id)), rootFrames: roots };
+  top = [...top].sort((a, b) => a.position.x - b.position.x || a.position.y - b.position.y);
+  const topFrameIds = new Set(top.map((f) => f.id));
+  const model = { title, objects, byId, children, docs, topFrames: top, topFrameIds, rootFrames: roots, duplicateFrames: [] };
+  // Точные дубли (стопка одинаковых фреймов в одном месте) показываются в Holst как один фрейм.
+  const seen = new Map();
+  model.topFrames = top.filter((f) => {
+    const sig = [f.labelText, Math.round(f.position.x), Math.round(f.position.y), Math.round(f.width), Math.round(f.height), frameSignature(model, f)].join('|');
+    if (seen.has(sig)) { model.duplicateFrames.push(f); return false; }
+    seen.set(sig, f.id);
+    return true;
+  });
+  return model;
+}
+
+function frameSignature(model, frame) {
+  return descendants(model, frame.id)
+    .map((o) => `${o.type}:${plainText(model.docs[o.documentId])}`)
+    .sort()
+    .join('\n');
 }
 
 /** Все потомки объекта (рекурсивно). */
@@ -136,9 +164,9 @@ export function collectLinks(model) {
       for (const b of blocks) {
         let cur = null;
         for (const r of b.runs) {
-          if (r.link) {
+          if (r.link && safeUrl(r.link)) {
             if (cur && cur.url === r.link) cur.text += r.text;
-            else { cur = { text: r.text, url: r.link }; links.push(cur); }
+            else { cur = { text: r.text, url: r.link, objectId: o.id }; links.push(cur); }
           } else cur = null;
         }
       }
