@@ -72,3 +72,10 @@ test('pdf: небольшой фрейм - одна страница в масш
   assert.equal(plan.scale, 1);
   assert.equal(plan.ranges.length, 1);
 });
+
+test('viewer: слой доски без постоянного will-change (иначе Chrome замораживает масштаб растра и теряет тайлы при отдалении)', () => {
+  const html = buildViewerHtml(model(), { imageUrl: () => 'assets/x.webp', fontUrl: (f) => 'assets/fonts/' + f });
+  const rule = /#world\{[^}]*\}/.exec(html);
+  assert.ok(rule, 'нет CSS-правила для #world');
+  assert.doesNotMatch(rule[0], /will-change/);
+});
