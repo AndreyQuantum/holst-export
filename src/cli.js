@@ -98,7 +98,8 @@ export async function main(argv) {
   const fileImg = (name) => images.get(name)?.file || '';
   const dataImg = (name) => {
     const im = images.get(name);
-    return im ? `data:${im.mime};base64,${im.buf.toString('base64')}` : '';
+    if (!im) return '';
+    return im.buf ? `data:${im.mime};base64,${im.buf.toString('base64')}` : im.file;
   };
   const fileFont = (f) => `assets/fonts/${f}`;
   const dataFont = (f) => (fonts.has(f) ? `data:font/ttf;base64,${fonts.get(f).toString('base64')}` : '');
@@ -113,9 +114,17 @@ export async function main(argv) {
 
   if (opts.pdf) {
     log('Генерирую PDF...');
-    await exportPdfs(model, outDir, { imageUrl: fileImg, fontUrl: fileFont, log });
+    // в PDF нескачанные картинки не подставляем: печать не должна снова ждать хранилище
+    const pdfImg = (name) => (images.get(name)?.remote ? '' : fileImg(name));
+    await exportPdfs(model, outDir, { imageUrl: pdfImg, fontUrl: fileFont, log });
   }
   if (opts.singleFile) await fs.rm(path.join(outDir, 'assets'), { recursive: true, force: true });
+  if (images.failed.length) {
+    console.error(`\nВнимание: не скачано картинок: ${images.failed.length} из ${names.length}. В index.html вместо них стоят ссылки на хранилище Holst (без интернета не покажутся), в PDF их нет. Запустите выгрузку еще раз.`);
+    for (const f of images.failed) console.error(`  ${f.name}: ${f.error}`);
+    log(`Готово с предупреждениями: ${outDir}`);
+    return 2;
+  }
   log(`Готово: ${outDir}`);
   return 0;
 }

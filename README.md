@@ -40,6 +40,9 @@ npx holst-export https://app.holst.so/share/b/<uuid> [-o out] [--single-file] [-
   The title comes from `--title` or from the root frame.
 - `--title` - board title, used with `--from-bin`.
 
+Exit codes: `0` - done; `1` - error; `2` - done, but some images could not be downloaded (after retries).
+In that case the export links those images to the Holst storage instead, so they show up only when online, and the tool lists them. Run the export again.
+
 Tests: `npm test` (no network needed).
 
 CLI messages are in Russian.

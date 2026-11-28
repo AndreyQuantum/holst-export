@@ -227,7 +227,7 @@ export function renderObjects(model, objects, { ox, oy, imageUrl }) {
         const sc = css(o.strokeColor);
         const br = num(o.borderRadius) ? `border-radius:${n(num(o.borderRadius))}px;` : '';
         const border = sc && num(o.strokeWidth) && (o.strokeColor?.opacity ?? 1) > 0 ? `border:${num(o.strokeWidth)}px solid ${sc};` : '';
-        html += `<img class="o image" ${data} alt="" loading="lazy" decoding="async" src="${esc(src)}" style="${placement(o, ox, oy, z)}${br}${border}">`;
+        if (src) html += `<img class="o image" ${data} alt="" loading="lazy" decoding="async" src="${esc(src)}" style="${placement(o, ox, oy, z)}${br}${border}">`;
         break;
       }
       case 'arrow':
