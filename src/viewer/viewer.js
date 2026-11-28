@@ -60,11 +60,11 @@
   var pointers = {};
   var moved = 0, lastPinch = 0;
   main.addEventListener('pointerdown', function (e) {
+    moved = 0; // новый жест: сбрасываем до любых ранних выходов
     if (e.target.closest('#ctl')) return;
     // мышью по тексту выделяем (для копирования); двигать доску можно за пустое место или с Shift
     if (e.pointerType === 'mouse' && !e.shiftKey && e.target.closest && e.target.closest('.txt')) return;
     pointers[e.pointerId] = { x: e.clientX, y: e.clientY };
-    moved = 0;
     if (anim) { cancelAnimationFrame(anim); anim = null; }
     main.classList.add('drag');
     lastPinch = 0;
