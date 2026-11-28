@@ -1,62 +1,70 @@
 # holst-export
 
-Выгрузка публичной доски [Holst](https://app.holst.so) в форматы, где ссылки кликабельны, а текст выделяется и ищется.
-Сама доска рисуется через WASM на `<canvas>`, поэтому скопировать из неё ничего нельзя. Инструмент забирает данные доски
-и заново строит её как обычный HTML.
+[Русская версия](README.ru.md)
 
-## Что получается
+Export a public [Holst](https://app.holst.so) whiteboard to formats where links are clickable and text can be selected and searched.
+Holst renders boards with WASM on a `<canvas>`, so nothing on the page can be copied. This tool fetches the board data
+and rebuilds the board as plain HTML.
 
-В папке `out/<название-доски>/`:
+## Output
 
-- `index.html` - интерактивный просмотрщик: перетаскивание и зум (колесо, щипок, кнопки), список фреймов (клик - перелёт к фрейму),
-  поиск по тексту с подсветкой и переходом, панель «Ссылки». Текст настоящий, ссылки - `<a href target="_blank" rel="noopener">`.
-- `pdf/NN-<фрейм>.pdf` - по одному PDF на каждый фрейм верхнего уровня, ссылки кликабельны.
-- `board.pdf` - все фреймы одним файлом, одна страница на фрейм (или несколько для очень высоких фреймов).
-- `links.md` - все ссылки по фреймам.
-- `assets/` - картинки и шрифты (с `--single-file` вместо этого всё встроено в `index.html`).
+Everything goes to `out/<board-name>/`:
 
-## Установка
+- `index.html` - interactive viewer: pan and zoom (mouse wheel, pinch, buttons), a list of frames (click to fly to a frame),
+  text search with highlighting and jump-to-match, and a "Links" panel. Text is real text, links are `<a href target="_blank" rel="noopener">`.
+- `pdf/NN-<frame>.pdf` - one PDF per top-level frame, with clickable links.
+- `board.pdf` - all frames in one file, one page per frame (several pages for very tall frames).
+- `links.md` - all links grouped by frame.
+- `assets/` - images and fonts (with `--single-file` they are embedded into `index.html` instead).
 
-Нужны Node.js 18+ и Google Chrome (или Chromium: `npx playwright-core install chromium`).
+## Installation
+
+Requires Node.js 18+ and Google Chrome (or Chromium: `npx playwright-core install chromium`).
 
 ```
+git clone https://github.com/AndreyQuantum/holst-export.git
+cd holst-export
 npm install
 ```
 
-## Использование
+## Usage
 
 ```
-npx holst-export https://app.holst.so/share/b/<uuid> [-o out] [--single-file] [--no-pdf] [--from-bin файл.bin] [--title "Название"]
+npx holst-export https://app.holst.so/share/b/<uuid> [-o out] [--single-file] [--no-pdf] [--from-bin file.bin] [--title "Title"]
 ```
 
-- `-o` - папка вывода, по умолчанию `./out`.
-- `--single-file` - один переносимый `index.html` с картинками и шрифтами в data URI.
-- `--no-pdf` - только HTML и `links.md`.
-- `--from-bin` - взять данные доски из сохранённого файла (Yjs-снимок) без обращения к Holst за доской. Картинки всё равно скачиваются.
-  Название берётся из `--title` или из корневого фрейма.
+- `-o`, `--out` - output folder, `./out` by default.
+- `--single-file` - a single portable `index.html` with images and fonts inlined as data URIs.
+- `--no-pdf` - only HTML and `links.md`.
+- `--from-bin` - read the board data from a saved file (a Yjs snapshot) instead of fetching it from Holst. Images are still downloaded.
+  The title comes from `--title` or from the root frame.
+- `--title` - board title, used with `--from-bin`.
 
-Тесты: `npm test` (без сети).
+Tests: `npm test` (no network needed).
 
-## Как это работает
+CLI messages are in Russian.
 
-Браузер открывает ссылку доски, и инструмент перехватывает единственный бинарный ответ `/gapi/hud/download/...`.
-Это Yjs-обновление (V2): карты `objects` и `documents`. Rich text хранится вложенными `Y.XmlText`, ссылки - узлы `type: link`.
-Простые URL в тексте превращаются в ссылки автоматически.
+## How it works
 
-Координаты и размеры доски используются как CSS-пиксели. Размер шрифта: у `shape` это `fontSize` в единицах доски,
-у `simple-text` это `14 * textScale`, интерлиньяж 1,47. Размеры сверены по скриншотам настоящей доски: ширина строк
-отличается меньше чем на 1%.
+A headless browser opens the board link, and the tool intercepts the single binary response `/gapi/hud/download/...`.
+It is a Yjs update (V2 encoding) with two maps, `objects` and `documents`. Rich text is stored as nested `Y.XmlText` nodes,
+and links are nodes with `type: link`. Plain URLs in text are turned into links automatically.
 
-PDF: размер страницы равен размеру фрейма в пикселях (масштаб 1; если ширина больше 18 000 px, фрейм уменьшается, чтобы влезть), плюс шапка с названием. Если высота больше 17 780 px
-(предел Chromium - 200 дюймов), фрейм режется на несколько страниц по зазорам между объектами.
+Board coordinates and sizes are used as CSS pixels. Font size is `fontSize` in board units for `shape`
+and `14 * textScale` for `simple-text`, with a line height of 1.47. These values were checked against screenshots of a real board:
+line widths differ by less than 1%.
 
-## Ограничения
+PDF: the page size equals the frame size in pixels at scale 1, plus a header with the frame title. Frames wider than 18,000 px
+are scaled down to fit. Frames taller than 17,780 px (the Chromium limit of 200 inches) are split into several pages
+along the gaps between objects.
 
-- Доска должна быть доступна по публичной ссылке, чужие доски с авторизацией не поддерживаются.
-- Не поддерживаются типы объектов, которых нет в эталонной доске (стикеры, карточки задач, рисование и т. п.): они пропускаются.
-- Стрелки рисуются приближённо (кривые Безье через опорные точки), подписи на стрелках не выводятся.
-- Если Holst сжимает текст в фиксированных фигурах, у нас текст может переполнять фигуру (она обрезает его по границе).
-- Поворот объектов считается в радианах, в эталонной доске он везде 0, поэтому не проверен.
-- Картинки скачиваются как есть, без обрезки (`cropTransform` не применяется).
-- Жирный шрифт имитируется браузером, отдельных файлов начертаний у Holst нет.
-- Формат данных не документирован и может измениться.
+## Limitations
+
+- The board must be available via a public share link. Boards that require sign-in are not supported.
+- Only frames, shapes, text, images and arrows are supported. Other object types (sticky notes, task cards, drawings, etc.) are skipped.
+- Arrows are approximate (Bezier curves through the control points), and arrow labels are not rendered.
+- Holst may shrink text to fit inside fixed-size shapes. Here such text can overflow, and the shape clips it at its border.
+- Object rotation is assumed to be in radians. It is untested, because all objects on the reference board have zero rotation.
+- Images are used as is, without cropping (`cropTransform` is not applied).
+- Bold text is synthesized by the browser, because Holst does not ship separate bold font files.
+- The data format is undocumented and may change.
