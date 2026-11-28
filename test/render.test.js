@@ -79,3 +79,21 @@ test('viewer: слой доски без постоянного will-change (и�
   assert.ok(rule, 'нет CSS-правила для #world');
   assert.doesNotMatch(rule[0], /will-change/);
 });
+
+test('viewer: в темной теме фон выделенных элементов (--bg) контрастирует с текстом (--ink)', () => {
+  const html = buildViewerHtml(model(), { imageUrl: () => 'assets/x.webp', fontUrl: (f) => 'assets/fonts/' + f });
+  const vars = (block) => Object.fromEntries([...block.matchAll(/--([\w-]+):\s*(#[0-9a-f]{3}(?:[0-9a-f]{3})?)\b/gi)].map((m) => [m[1], m[2]]));
+  const light = vars(/:root\{[^}]*\}/.exec(html)[0]);
+  const dark = { ...light, ...vars(/prefers-color-scheme:\s*dark\)\s*\{\s*:root\{[^}]*\}/.exec(html)[0]) };
+  const full = (h) => (h.length === 4 ? "#" + [...h.slice(1)].map((c) => c + c).join("") : h);
+  const lum = (hex) => {
+    hex = full(hex);
+    const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+  };
+  const contrast = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+  for (const [name, t] of [['светлая', light], ['темная', dark]]) {
+    assert.ok(contrast(t.bg, t.ink) >= 4.5, `${name} тема: контраст --ink на --bg ${contrast(t.bg, t.ink).toFixed(2)} < 4.5`);
+    assert.ok(contrast(t.panel, t.ink) >= 4.5, `${name} тема: контраст --ink на --panel ${contrast(t.panel, t.ink).toFixed(2)} < 4.5`);
+  }
+});
