@@ -1,0 +1,1 @@
+{"name":"holst-export","version":"0.1.0","type":"module","private":true,"bin":{"holst-export":"bin/holst-export.js"},"scripts":{"test":"node --test"},"engines":{"node":">=18"},"dependencies":{"playwright-core":"^1.48.0","yjs":"^13.6.0"},"devDependencies":{"pdf-lib":"^1.17.1"}}
